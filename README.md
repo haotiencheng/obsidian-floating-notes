@@ -19,6 +19,7 @@ The result: press one hotkey from anywhere, get a distraction-free Obsidian edit
 ## Features
 
 - **Toggle popout** — show / hide a native Obsidian editor window without losing state
+- **Dynamic height** — grow and shrink the Markdown editor as you type, then scroll when it reaches the height limit (optional)
 - **Always on top** — popout floats above other apps (optional)
 - **Hide tab bar** — strip the tab bar for a bare capture window (optional)
 - **Side panels** — two collapsible panels inside the popout, each running any installed view (file explorer, backlinks, a plugin's own sidebar view)
@@ -298,6 +299,7 @@ Changed the port in settings? Export it for the script: `FLOATING_NOTES_PORT=512
 | New note folder | Folder for new notes (when mode is "New note every time") | `Inbox` |
 | Capture view | Which view to open (when mode is "Plugin view"), from any installed view | none |
 | Reapply capture on show | Reload the capture target every time the popout is shown, instead of keeping what was open last | Off |
+| Dynamic height | Fit the window to the Markdown editor while preserving its width. The height normally ranges from 220 px to 80% of the available display height, limited by the space below the window. Respects reduced motion. | Off |
 | Always on top | Float popout above other windows | On |
 | Hide tab bar | Hide the popout's tab bar (a 12px strip stays draggable) | Off |
 | Show side panels | Collapsible panels on either side of the note in the popout | Off |

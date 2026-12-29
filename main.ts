@@ -1,3 +1,4 @@
+import { watchHeight } from "./sizing";
 import {
 	App,
 	Notice,
@@ -31,6 +32,7 @@ interface FloatingNotesSettings {
 	newNoteFolder: string;
 	captureView: string;
 	reapplyOnShow: boolean;
+	dynamicHeight: boolean;
 	alwaysOnTop: boolean;
 	visibleOnAllSpaces: boolean;
 	port: number;
@@ -53,6 +55,7 @@ const DEFAULT_SETTINGS: FloatingNotesSettings = {
 	newNoteFolder: "Inbox",
 	captureView: "",
 	reapplyOnShow: false,
+	dynamicHeight: false,
 	alwaysOnTop: true,
 	visibleOnAllSpaces: true,
 	port: 51234,
@@ -132,7 +135,7 @@ interface ElectronBrowserWindow {
 	setFocusable(focusable: boolean): void;
 	getBounds(): WindowBounds;
 	setBounds(bounds: Partial<WindowBounds>): void;
-	webContents?: { setBackgroundThrottling?(allowed: boolean): void };
+	webContents?: { getZoomFactor?(): number; setBackgroundThrottling?(allowed: boolean): void };
 	on(event: "resize" | "move" | "moved", listener: () => void): void;
 	off(event: "resize" | "move" | "moved", listener: () => void): void;
 }
@@ -163,6 +166,7 @@ interface PopoutWindow extends Window {
 
 export default class FloatingNotesPlugin extends Plugin {
 	settings: FloatingNotesSettings;
+	private sizing?: ReturnType<typeof watchHeight>;
 	private captureWindow: WorkspaceWindow | null = null;
 	/** The leaf holding the captured note or view. Panels split off this one. */
 	private contentLeaf: WorkspaceLeaf | null = null;
@@ -216,13 +220,14 @@ export default class FloatingNotesPlugin extends Plugin {
 
 		this.registerEvent(
 			this.app.workspace.on("resize", () => {
-				if (this.captureWindow) this.savePanelWidths();
+				if (this.captureWindow && this.settings.showSidePanel) this.savePanelWidths();
 			})
 		);
 
 		this.registerEvent(
 			this.app.workspace.on("layout-change", () => {
 				if (this.captureWindow) this.renderDockToggles();
+				this.sizing?.refresh();
 			})
 		);
 
@@ -298,6 +303,7 @@ export default class FloatingNotesPlugin extends Plugin {
 				void this.applySidePanelSetting();
 
 				this.attachBoundsListener(bw);
+				this.updateSizing();
 
 				if (opts.focus) bw.focus();
 
@@ -316,6 +322,8 @@ export default class FloatingNotesPlugin extends Plugin {
 	}
 
 	onunload() {
+		this.sizing?.stop();
+		this.detachBoundsListener();
 		// A hidden popout is only transparent and unfocusable at the Electron
 		// level. Left that way after unload it would linger as an invisible
 		// always-on-top window that nothing can reach. Make it visible again.
@@ -784,6 +792,7 @@ export default class FloatingNotesPlugin extends Plugin {
 			this.popoutBW.setIgnoreMouseEvents(true);
 			this.popoutBW.setSkipTaskbar(true);
 			this.popoutHidden = true;
+			this.sizing?.refresh();
 			// An invisible window must not keep keyboard focus, or the next
 			// shortcut (e.g. the command palette) lands inside it. Making it
 			// unfocusable drops key status. Defer it past the keyup of the
@@ -842,6 +851,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		this.popoutBW.setSkipTaskbar(false);
 		this.popoutBW.focus();
 		this.popoutHidden = false;
+		this.sizing?.refresh();
 	}
 
 	private clearPendingOpen() {
@@ -867,7 +877,18 @@ export default class FloatingNotesPlugin extends Plugin {
 		}
 	}
 
+	updateSizing() {
+		this.sizing?.stop();
+		this.sizing = undefined;
+		if (this.settings.dynamicHeight && this.captureWindow && this.popoutBW) {
+			this.sizing = watchHeight(this.captureWindow.win, this.popoutBW, () =>
+				this.popoutHidden ? null : this.hostLeaf()?.view.containerEl ?? null, process.platform === "darwin");
+		}
+	}
+
 	private resetState() {
+		this.sizing?.stop();
+		this.sizing = undefined;
 		this.detachBoundsListener();
 		this.removeDockToggles();
 		this.captureWindow = null;
@@ -1177,6 +1198,16 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
+			.setName("Dynamic height")
+			.setDesc("Fit the window to the Markdown editor as you type. Turn off to resize manually.")
+			.addToggle(toggle => toggle.setValue(this.plugin.settings.dynamicHeight)
+				.onChange(async value => {
+					this.plugin.settings.dynamicHeight = value;
+					this.plugin.updateSizing();
+					await this.plugin.saveSettings();
+				}));
+
+		new Setting(containerEl)
 			.setName("Always on top")
 			.setDesc("Keep the popout above all other apps")
 			.addToggle((toggle) =>
@@ -1212,6 +1243,7 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 						this.plugin.settings.hideTabBar = value;
 						await this.plugin.saveSettings();
 						this.plugin.applyTabBarSetting();
+						this.plugin.updateSizing();
 						await this.plugin.applySidePanelSetting();
 					})
 			);
