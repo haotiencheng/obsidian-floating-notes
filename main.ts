@@ -1,4 +1,4 @@
-import { watchHeight } from "./sizing";
+import { BASE_HEIGHT, watchHeight } from "./sizing";
 import {
 	App,
 	Notice,
@@ -292,7 +292,8 @@ export default class FloatingNotesPlugin extends Plugin {
 				}
 
 				if (opts.restoreBounds && this.settings.bounds) {
-					bw.setBounds(this.settings.bounds);
+					const bounds = this.settings.bounds;
+					bw.setBounds(this.settings.dynamicHeight ? { ...bounds, height: BASE_HEIGHT } : bounds);
 				}
 
 				bw.setOpacity(this.clampedOpacity());
@@ -322,6 +323,7 @@ export default class FloatingNotesPlugin extends Plugin {
 	}
 
 	onunload() {
+		this.removeHeightSwitch();
 		this.sizing?.stop();
 		this.detachBoundsListener();
 		// A hidden popout is only transparent and unfocusable at the Electron
@@ -565,6 +567,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		if (!doc) return;
 		this.removeDockToggles();
 		this.markFirstHeader();
+		this.renderHeightSwitch();
 		if (!this.settings.showSidePanel) return;
 
 		for (const side of ["left", "right"] as DockSide[]) {
@@ -877,16 +880,61 @@ export default class FloatingNotesPlugin extends Plugin {
 		}
 	}
 
-	updateSizing() {
-		this.sizing?.stop();
-		this.sizing = undefined;
-		if (this.settings.dynamicHeight && this.captureWindow && this.popoutBW) {
-			this.sizing = watchHeight(this.captureWindow.win, this.popoutBW, () =>
-				this.popoutHidden ? null : this.hostLeaf()?.view.containerEl ?? null, process.platform === "darwin");
+	private heightSwitch?: HTMLButtonElement;
+
+	private removeHeightSwitch() {
+		this.heightSwitch?.remove();
+		this.heightSwitch = undefined;
+	}
+
+	private renderHeightSwitch() {
+		const host = this.hostLeaf()?.view.containerEl;
+		const doc = host?.ownerDocument;
+		if (!host || !doc) return this.removeHeightSwitch();
+		const header = doc.body.classList.contains("show-view-header")
+			? host.querySelector(".view-header")
+			: host.closest(".workspace-tabs")?.querySelector(".workspace-tab-header-container");
+		if (!header) return this.removeHeightSwitch();
+		if (!this.heightSwitch) {
+			const button = doc.createElement("button");
+			button.type = "button";
+			button.className = "floating-height-switch";
+			button.setAttribute("role", "switch");
+			button.setAttribute("aria-label", "Dynamic height");
+			button.addEventListener("click", () => void this.setDynamicHeight(!this.settings.dynamicHeight));
+			this.heightSwitch = button;
 		}
+		const button = this.heightSwitch;
+		button.setAttribute("aria-checked", String(this.settings.dynamicHeight));
+		button.title = this.settings.dynamicHeight ? "Dynamic height on" : "Dynamic height off";
+		if (button.parentElement !== header) header.insertBefore(button, header.querySelector(":scope > .view-actions"));
+	}
+
+	async setDynamicHeight(enabled: boolean) {
+		if (enabled && !this.settings.dynamicHeight && this.popoutBW && this.isPopoutAlive()) {
+			// Capture a drag even if the debounced resize save hasn't fired yet.
+			this.settings.bounds = this.popoutBW.getBounds();
+		}
+		this.settings.dynamicHeight = enabled;
+		this.sizing?.setDynamic(enabled, this.settings.bounds?.height ?? BASE_HEIGHT);
+		this.updateSizing();
+		await this.saveSettings();
+	}
+
+	updateSizing() {
+		this.renderHeightSwitch();
+		if (!this.captureWindow || !this.popoutBW) return;
+		if (this.sizing) {
+			this.sizing.refresh();
+			return;
+		}
+		this.sizing = watchHeight(this.captureWindow.win, this.popoutBW, () =>
+			this.popoutHidden ? null : this.hostLeaf()?.view.containerEl ?? null,
+			process.platform === "darwin", this.settings.dynamicHeight);
 	}
 
 	private resetState() {
+		this.removeHeightSwitch();
 		this.sizing?.stop();
 		this.sizing = undefined;
 		this.detachBoundsListener();
@@ -899,6 +947,12 @@ export default class FloatingNotesPlugin extends Plugin {
 		this.clearPendingOpen();
 	}
 
+	private rememberBounds(bounds: WindowBounds) {
+		// Content-driven resizes must never replace the user's manual height.
+		const height = this.settings.dynamicHeight ? this.settings.bounds?.height ?? BASE_HEIGHT : bounds.height;
+		this.settings.bounds = { ...bounds, height };
+	}
+
 	private attachBoundsListener(bw: ElectronBrowserWindow) {
 		const handler = () => {
 			if (this.boundsSaveTimer !== null) {
@@ -909,7 +963,7 @@ export default class FloatingNotesPlugin extends Plugin {
 				if (!this.popoutBW || this.popoutBW.isDestroyed()) return;
 				if (this.popoutHidden) return;
 				const b = this.popoutBW.getBounds();
-				this.settings.bounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+				this.rememberBounds(b);
 				void this.saveSettings();
 			}, 400);
 		};
@@ -925,7 +979,7 @@ export default class FloatingNotesPlugin extends Plugin {
 			if (this.popoutBW && this.isPopoutAlive() && !this.popoutHidden) {
 				try {
 					const b = this.popoutBW.getBounds();
-					this.settings.bounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+					this.rememberBounds(b);
 					void this.saveSettings();
 				} catch {
 					/* ignore */
@@ -1199,13 +1253,9 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Dynamic height")
-			.setDesc("Fit the window to the Markdown editor as you type. Turn off to resize manually.")
+			.setDesc("Grow beyond the default height as you type. Turn off to resize manually and scroll inside the note.")
 			.addToggle(toggle => toggle.setValue(this.plugin.settings.dynamicHeight)
-				.onChange(async value => {
-					this.plugin.settings.dynamicHeight = value;
-					this.plugin.updateSizing();
-					await this.plugin.saveSettings();
-				}));
+				.onChange(value => this.plugin.setDynamicHeight(value)));
 
 		new Setting(containerEl)
 			.setName("Always on top")

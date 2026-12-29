@@ -9,12 +9,14 @@ interface Popout {
 	webContents?: { getZoomFactor?(): number };
 }
 
+export const BASE_HEIGHT = 220;
+
 export function fitHeight(content: number, y: number, top: number, available: number) {
-	const room = Math.max(180, top + available - y - 12);
-	return Math.round(Math.min(room, Math.max(220, Math.min(content, available * 0.8))));
+	const room = Math.max(BASE_HEIGHT, top + available - y - 12);
+	return Math.round(Math.min(room, Math.max(BASE_HEIGHT, Math.min(content, available * 0.8))));
 }
 
-export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement | null, matchNativeTheme = false) {
+export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement | null, matchNativeTheme = false, dynamic = true) {
 	let resizeTimer = 0;
 	let originalColor: string | undefined;
 	let appliedColor: string | undefined;
@@ -48,7 +50,7 @@ export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement 
 	const reduced = win.matchMedia("(prefers-reduced-motion: reduce)");
 
 	function schedule() {
-		if (!stopped && !frame && !resizeTimer) frame = win.requestAnimationFrame(step);
+		if (dynamic && !stopped && !frame && !resizeTimer) frame = win.requestAnimationFrame(step);
 	}
 	function refresh() {
 		measure = true;
@@ -57,7 +59,7 @@ export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement 
 
 	function step(now: number) {
 		frame = 0;
-		if (stopped || win.closed || bw.isDestroyed()) return;
+		if (!dynamic || stopped || win.closed || bw.isDestroyed()) return;
 		if (bw.isMaximized?.() || bw.isFullScreen?.()) {
 			target = undefined;
 			return;
@@ -80,13 +82,13 @@ export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement 
 			const bottom = end.getBoundingClientRect().bottom + scroller.scrollTop;
 			const footer = win.innerHeight - scroller.getBoundingClientRect().bottom;
 			const chrome = Math.max(0, win.outerHeight - win.innerHeight * zoom);
-			const desired = chrome + (bottom + footer + 32) * zoom;
+			const desired = chrome + (bottom + footer + 4) * zoom;
 			const next = fitHeight(desired,
 				bounds.y, screen.availTop ?? 0, screen.availHeight);
 			// CodeMirror can keep the old scroll offset in its tail padding.
 			// Only restore the top when the entire note fits the new viewport.
 			fittedScroller = desired <= next + 1 ? scroller : undefined;
-			if (target === undefined || Math.abs(next - target) > 1) target = next;
+			if (target === undefined || next === BASE_HEIGHT || target === BASE_HEIGHT || Math.abs(next - target) > 1) target = next;
 		}
 		if (target !== undefined && bounds.height >= target && fittedScroller?.scrollTop) {
 			fittedScroller.scrollTop = 0;
@@ -138,7 +140,7 @@ export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement 
 				schedule();
 			});
 		}
-		if (width !== win.innerWidth) {
+		if (width !== win.innerWidth || !frame) {
 			width = win.innerWidth;
 			refresh();
 		}
@@ -148,6 +150,21 @@ export function watchHeight(win: Window, bw: Popout, getHost: () => HTMLElement 
 	refresh();
 	return {
 		refresh,
+		setDynamic(enabled: boolean, manualHeight: number) {
+			if (stopped || dynamic === enabled) return;
+			dynamic = enabled;
+			if (frame) win.cancelAnimationFrame(frame);
+			if (resizeTimer) win.clearTimeout(resizeTimer);
+			frame = resizeTimer = lastStep = 0;
+			target = unconfirmed = undefined;
+			fittedScroller = undefined;
+			if (enabled) {
+				refresh();
+			} else if (!win.closed && !bw.isDestroyed() && !bw.isMaximized?.() && !bw.isFullScreen?.()) {
+				// Restore once, then leave all subsequent resizing to the user.
+				bw.setBounds({ height: manualHeight }, false);
+			}
+		},
 		stop() {
 			stopped = true;
 			observer.disconnect();

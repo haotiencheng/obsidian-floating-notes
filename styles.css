@@ -85,3 +85,47 @@ body.floating-notes-no-tabs .view-header.floating-notes-first-header {
 body.floating-notes-no-tabs.is-hidden-frameless:not(.is-fullscreen) .view-header.floating-notes-last-header {
 	padding-right: calc(var(--size-4-2) + var(--frame-right-space, 0px));
 }
+
+/* A full-height click target beside the reading mode button. */
+body button.floating-height-switch {
+	-webkit-app-region: no-drag;
+	app-region: no-drag;
+	align-self: center;
+	flex: 0 0 36px;
+	height: 26px;
+	padding: 0;
+	margin-inline-start: auto;
+	display: grid;
+	place-items: center;
+	background: transparent;
+	box-shadow: none;
+	border: none;
+	cursor: pointer;
+}
+button.floating-height-switch::before,
+button.floating-height-switch::after {
+	content: "";
+	grid-area: 1 / 1;
+	border-radius: 99px;
+}
+button.floating-height-switch::before {
+	width: 32px;
+	height: 18px;
+	background: var(--text-faint);
+}
+button.floating-height-switch::after {
+	width: 14px;
+	height: 14px;
+	background: var(--text-on-accent);
+	transform: translateX(-7px);
+	box-shadow: 0 1px 2px #0004;
+}
+button.floating-height-switch[aria-checked="true"]::before {
+	background: var(--interactive-accent);
+}
+button.floating-height-switch[aria-checked="true"]::after {
+	transform: translateX(7px);
+}
+body button.floating-height-switch:focus-visible {
+	outline: 2px solid var(--text-normal);
+}
