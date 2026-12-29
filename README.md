@@ -59,7 +59,15 @@ npm install
 npm run build
 ```
 
-Then copy `main.js` and `manifest.json` into your vault's plugin folder.
+Then copy `main.js`, `styles.css` and `manifest.json` into your vault's plugin folder.
+
+### Scratchpad translucency on macOS
+
+Choose **Fixed note**, enter its vault path and turn on **Scratchpad translucency**. The slider controls how much theme color covers the blurred background. At 100% the background is solid. Text stays fully opaque. Switching notes or adding a tab or panel restores the normal **Window opacity** setting. The main window is unaffected.
+
+The standard build uses the macOS focus appearance, so blur may change when another app takes focus. For a local build that keeps the blur active, install the Xcode command line tools and Node.js headers, then run `sh build-scratch.sh` after `npm ci`. Copy the matching `scratch-effect.node` alongside the three plugin files and restart Obsidian. Build on the target architecture. Set `NODE_INCLUDE` if the headers are outside Node's install prefix.
+
+This optional helper uses Electron's internal macOS view accessor and may stop working after an Electron update. The build checks the helper against its build-time hash before loading it. Missing or incompatible helpers fall back to the system focus appearance. Standard builds omit the loader and need no native binary.
 
 ## Usage
 
@@ -298,6 +306,8 @@ Changed the port in settings? Export it for the script: `FLOATING_NOTES_PORT=512
 | New note folder | Folder for new notes (when mode is "New note every time") | `Inbox` |
 | Capture view | Which view to open (when mode is "Plugin view"), from any installed view | none |
 | Reapply capture on show | Reload the capture target every time the popout is shown, instead of keeping what was open last | Off |
+| Scratchpad translucency | Blur the background of the fixed note when it is alone in the popout (macOS) | Off |
+| Scratchpad background opacity | Theme tint over the blur (0–100%) | 75% |
 | Always on top | Float popout above other windows | On |
 | Hide tab bar | Hide the popout's tab bar (a 12px strip stays draggable) | Off |
 | Show side panels | Collapsible panels on either side of the note in the popout | Off |

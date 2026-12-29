@@ -85,3 +85,21 @@ body.floating-notes-no-tabs .view-header.floating-notes-first-header {
 body.floating-notes-no-tabs.is-hidden-frameless:not(.is-fullscreen) .view-header.floating-notes-last-header {
 	padding-right: calc(var(--size-4-2) + var(--frame-right-space, 0px));
 }
+
+/* The root class exists only in the single-note Scratchpad popout. */
+html.floating-scratch-glass,
+html.floating-scratch-glass body :is(
+	.app-container, .horizontal-main-container, .workspace, .workspace-split,
+	.workspace-tabs, .workspace-tab-container, .workspace-leaf, .workspace-leaf-content,
+	.workspace-tab-header-container, .view-header, .view-header-title-container,
+	.view-content, .markdown-source-view, .markdown-reading-view, .markdown-preview-view,
+	.cm-editor, .cm-scroller, .cm-gutters
+) {
+	background: transparent !important;
+}
+html.floating-scratch-glass body {
+	background: color-mix(in srgb, var(--background-primary) var(--scratch-tint), transparent) !important;
+}
+html.floating-scratch-glass .view-header-title-container::after {
+	background: transparent !important;
+}
