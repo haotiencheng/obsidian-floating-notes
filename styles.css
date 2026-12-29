@@ -50,8 +50,31 @@ body.floating-notes-no-tabs .view-header {
 	app-region: drag;
 }
 
-body.floating-notes-no-tabs .view-header button,
-body.floating-notes-no-tabs .view-header .view-header-title-container {
+/* Keep the entire title draggable in the single-note window. */
+body.floating-notes-no-tabs:not(.floating-notes-docks) .view-header-title-container {
+	-webkit-app-region: drag;
+	app-region: drag;
+	user-select: none;
+}
+
+/* When Obsidian hides the file header too, retain a blank grab strip. */
+body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
+	.workspace-tabs.mod-top > .workspace-tab-header-container {
+	display: flex;
+	flex: 0 0 32px;
+	background: transparent;
+	border: none;
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
+body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
+	.workspace-tabs.mod-top > .workspace-tab-header-container > :not([role="switch"]) {
+	display: none !important;
+}
+
+body.floating-notes-no-tabs .view-header :is(button, .clickable-icon, .view-actions),
+body.floating-notes-no-tabs.floating-notes-docks .view-header-title-container {
 	-webkit-app-region: no-drag;
 	app-region: no-drag;
 }
