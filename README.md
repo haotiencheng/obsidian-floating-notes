@@ -59,7 +59,7 @@ npm install
 npm run build
 ```
 
-Then copy `main.js` and `manifest.json` into your vault's plugin folder.
+Then copy `main.js`, `styles.css` and `manifest.json` into your vault's plugin folder.
 
 ## Usage
 
@@ -298,6 +298,8 @@ Changed the port in settings? Export it for the script: `FLOATING_NOTES_PORT=512
 | New note folder | Folder for new notes (when mode is "New note every time") | `Inbox` |
 | Capture view | Which view to open (when mode is "Plugin view"), from any installed view | none |
 | Reapply capture on show | Reload the capture target every time the popout is shown, instead of keeping what was open last | Off |
+| Frosted glass | Blur what is behind the popout and keep text fully opaque (macOS). Replaces window opacity while on. | Off |
+| Frosted glass tint | How much theme color covers the blur. 100% is solid. | 25% |
 | Always on top | Float popout above other windows | On |
 | Hide tab bar | Hide the popout's tab bar (the file header, or a blank strip when that is hidden too, still drags the window) | Off |
 | Show side panels | Collapsible panels on either side of the note in the popout | Off |

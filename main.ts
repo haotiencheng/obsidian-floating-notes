@@ -31,6 +31,8 @@ interface FloatingNotesSettings {
 	newNoteFolder: string;
 	captureView: string;
 	reapplyOnShow: boolean;
+	frostedGlass: boolean;
+	glassTint: number;
 	alwaysOnTop: boolean;
 	visibleOnAllSpaces: boolean;
 	port: number;
@@ -53,6 +55,8 @@ const DEFAULT_SETTINGS: FloatingNotesSettings = {
 	newNoteFolder: "Inbox",
 	captureView: "",
 	reapplyOnShow: false,
+	frostedGlass: false,
+	glassTint: 25,
 	alwaysOnTop: true,
 	visibleOnAllSpaces: true,
 	port: 51234,
@@ -116,7 +120,14 @@ const DOCKS: Record<DockSide, { icon: string; label: string }> = {
 	right: { icon: "panel-right", label: "Toggle right panel" },
 };
 
+/** Set on the popout's root element while frosted glass is on. */
+const GLASS_CLASS = "floating-notes-glass";
+const GLASS_TINT_PROPERTY = "--floating-notes-glass-tint";
+
 interface ElectronBrowserWindow {
+	setVibrancy?(material: "sidebar" | "fullscreen-ui" | null): void;
+	getBackgroundColor?(): string;
+	setBackgroundColor?(color: string): void;
 	isDestroyed(): boolean;
 	setSkipTaskbar(skip: boolean): void;
 	setAlwaysOnTop(flag: boolean, level?: string): void;
@@ -166,6 +177,8 @@ function leafId(leaf: WorkspaceLeaf | null): string | undefined {
 
 interface PopoutWindow extends Window {
 	electronWindow?: ElectronBrowserWindow;
+	/** Created to keep its blur while another app has focus. */
+	keepsBlur?: boolean;
 }
 
 export default class FloatingNotesPlugin extends Plugin {
@@ -338,6 +351,10 @@ export default class FloatingNotesPlugin extends Plugin {
 				bw.setIgnoreMouseEvents(false);
 				bw.setFocusable(true);
 
+				this.updateGlass();
+				// Replaced by a popout that can keep its blur.
+				if (this.captureWindow !== win) return;
+
 				this.applyTabBarSetting();
 				this.applyBackgroundThrottling();
 				void this.applySidePanelSetting();
@@ -366,7 +383,8 @@ export default class FloatingNotesPlugin extends Plugin {
 		// A hidden popout is only transparent and unfocusable at the Electron
 		// level. Left that way after unload it would linger as an invisible
 		// always-on-top window that nothing can reach. Make it visible again.
-		if (this.popoutHidden) this.showPopout();
+		if (this.popoutHidden && this.isPopoutAlive()) this.showPopout();
+		this.clearGlass();
 		this.clearFocusReleaseTimer();
 		// Hand throttling back to Electron on the way out.
 		this.applyBackgroundThrottling(true);
@@ -392,7 +410,103 @@ export default class FloatingNotesPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
+	/**
+	 * macOS turns the blur solid when a window loses focus unless the window
+	 * was created to keep it, and Obsidian has no option for that. Add it to
+	 * the window features while Obsidian opens the popout.
+	 */
+	private openPopoutLeaf(): WorkspaceLeaf {
+		const open = () => this.app.workspace.getLeaf("window");
+		if (process.platform !== "darwin" || !this.settings.frostedGlass) return open();
+		const original = window.open;
+		window.open = (url, target, features) =>
+			original.call(window, url, target, [features, "visualEffectState=active"].filter(Boolean).join(","));
+		try {
+			const leaf = open();
+			const container = leaf.getContainer();
+			if (container instanceof WorkspaceWindow) (container.win as PopoutWindow).keepsBlur = true;
+			return leaf;
+		} finally {
+			window.open = original;
+		}
+	}
+
+	/** The window's own background color while frosted glass is on. */
+	private glassBackground: string | undefined;
+
+	/** Blur what is behind the popout (macOS only), to match the setting. */
+	updateGlass() {
+		const bw = this.popoutBW;
+		const win = this.captureWindow?.win;
+		if (process.platform !== "darwin" || !bw || !win || !this.isPopoutAlive()) return;
+		if (!this.settings.frostedGlass || !bw.setVibrancy || !bw.getBackgroundColor || !bw.setBackgroundColor) {
+			this.clearGlass();
+			return;
+		}
+		if (!(win as PopoutWindow).keepsBlur && this.replacePopout()) return;
+		const root = win.document.documentElement;
+		const value = this.settings.glassTint;
+		const tint = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : DEFAULT_SETTINGS.glassTint;
+		root.style.setProperty(GLASS_TINT_PROPERTY, `${tint}%`);
+		if (this.glassBackground !== undefined) return;
+		try {
+			this.glassBackground = bw.getBackgroundColor();
+			bw.setVibrancy("fullscreen-ui");
+			bw.setBackgroundColor("#00000000");
+			root.classList.add(GLASS_CLASS);
+			this.applyOpacity();
+		} catch (error) {
+			this.clearGlass();
+			console.warn("Floating Notes: frosted glass unavailable", error);
+		}
+	}
+
+	/**
+	 * Swap a popout that was not created for frosted glass, such as one Obsidian
+	 * restored, for one that was. Returns false when that would lose tabs.
+	 */
+	private replacePopout(): boolean {
+		const old = this.captureWindow;
+		const host = this.hostLeaf();
+		if (!old || !this.popoutBW || !host) return false;
+		const panels = [this.panelLeaf("left"), this.panelLeaf("right")];
+		if (this.popoutLeaves().some((leaf) => leaf !== host && !panels.includes(leaf))) return false;
+
+		const state = host.getViewState();
+		const hidden = this.popoutHidden;
+		const { x, y, width, height } = this.popoutBW.getBounds();
+		this.settings.bounds = { x, y, width, height };
+		this.resetState();
+		old.win.close();
+		// A hidden popout can wait until it is next called up.
+		if (!hidden) void this.openPopout((leaf) => leaf.setViewState(state));
+		return true;
+	}
+
+	private clearGlass() {
+		if (this.glassBackground === undefined) return;
+		const color = this.glassBackground;
+		this.glassBackground = undefined;
+		const win = this.captureWindow?.win;
+		const bw = this.popoutBW;
+		if (!win || !bw || !this.isPopoutAlive()) return;
+		const { documentElement: root, body } = win.document;
+		root.classList.remove(GLASS_CLASS);
+		root.style.removeProperty(GLASS_TINT_PROPERTY);
+		try {
+			// Obsidian's own "Translucent window" setting uses the sidebar material
+			// on a clear background, which getBackgroundColor reports as black.
+			const translucent = body.classList.contains("is-translucent");
+			bw.setVibrancy?.(translucent ? "sidebar" : null);
+			bw.setBackgroundColor?.(translucent ? "#00000000" : color);
+			this.applyOpacity();
+		} catch (error) {
+			console.warn("Floating Notes: could not restore the popout appearance", error);
+		}
+	}
+
 	private clampedOpacity(): number {
+		if (this.glassBackground !== undefined) return 1;
 		const v = this.settings.opacity;
 		if (!Number.isFinite(v)) return MAX_OPACITY;
 		return Math.min(MAX_OPACITY, Math.max(MIN_OPACITY, v));
@@ -915,6 +1029,7 @@ export default class FloatingNotesPlugin extends Plugin {
 	}
 
 	private resetState() {
+		this.clearGlass();
 		this.detachBoundsListener();
 		this.removeDockToggles();
 		this.captureWindow = null;
@@ -1073,6 +1188,11 @@ export default class FloatingNotesPlugin extends Plugin {
 			this.adoptPopout(lost, { restoreBounds: false, focus: true });
 			return;
 		}
+		await this.openPopout((leaf) => this.applyCapture(leaf));
+	}
+
+	private async openPopout(fill: (leaf: WorkspaceLeaf) => Promise<unknown>) {
+		if (this.pendingOpen) return;
 		this.pendingOpen = true;
 		// Safety net: if "window-open" never arrives, do not block future toggles.
 		this.pendingOpenTimer = window.setTimeout(() => {
@@ -1081,11 +1201,11 @@ export default class FloatingNotesPlugin extends Plugin {
 		}, 5000);
 
 		this.previousApp = await frontmostAppBundleId();
-		const leaf = this.app.workspace.getLeaf("window");
+		const leaf = this.openPopoutLeaf();
 		this.contentLeaf = leaf;
 		this.trackLeaf(leaf);
 
-		await this.applyCapture(leaf);
+		await fill(leaf);
 		this.markContentViewAsNavigation();
 
 		await this.applySidePanelSetting();
@@ -1303,12 +1423,49 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 					})
 			);
 
+		const glass = process.platform === "darwin" && this.plugin.settings.frostedGlass;
+		if (process.platform === "darwin") {
+			new Setting(containerEl)
+				.setName("Frosted glass")
+				.setDesc("Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on.")
+				.addToggle((toggle) =>
+					toggle
+						.setValue(this.plugin.settings.frostedGlass)
+						.onChange(async (value) => {
+							this.plugin.settings.frostedGlass = value;
+							this.plugin.updateGlass();
+							await this.plugin.saveSettings();
+							this.display();
+						})
+				);
+
+			new Setting(containerEl)
+				.setName("Frosted glass tint")
+				.setDesc("How much theme color covers the blur. 100% is solid.")
+				.addSlider((slider) =>
+					slider
+						.setLimits(0, 100, 5)
+						.setValue(this.plugin.settings.glassTint)
+						.setDynamicTooltip()
+						.onChange(async (value) => {
+							this.plugin.settings.glassTint = value;
+							this.plugin.updateGlass();
+							await this.plugin.saveSettings();
+						})
+				);
+		}
+
 		new Setting(containerEl)
 			.setName("Window opacity")
-			.setDesc("Transparency of the floating window (0.2–1.0)")
+			.setDesc(
+				glass
+					? "Not used while frosted glass is on. Adjust the tint instead."
+					: "Transparency of the floating window (0.2–1.0)"
+			)
 			.addSlider((slider) =>
 				slider
 					.setLimits(0.2, 1, 0.05)
+					.setDisabled(glass)
 					.setValue(this.plugin.settings.opacity)
 					.setDynamicTooltip()
 					.onChange(async (value) => {
