@@ -106,6 +106,10 @@ html.floating-notes-glass .workspace {
 	--background-primary-alt: var(--background-modifier-hover);
 	--background-secondary: transparent;
 	--background-secondary-alt: transparent;
+	/* Theme borders are picked for a solid background and glare on the blur. */
+	--background-modifier-border: color-mix(in srgb, var(--text-normal) 18%, transparent);
+	--divider-color: var(--background-modifier-border);
+	--hr-color: var(--background-modifier-border);
 }
 
 /* Containers whose color was resolved on the body, or set by the theme. */
