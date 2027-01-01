@@ -125,7 +125,7 @@ const GLASS_CLASS = "floating-notes-glass";
 const GLASS_TINT_PROPERTY = "--floating-notes-glass-tint";
 
 interface ElectronBrowserWindow {
-	setVibrancy?(material: "sidebar" | null): void;
+	setVibrancy?(material: "sidebar" | "fullscreen-ui" | null): void;
 	getBackgroundColor?(): string;
 	setBackgroundColor?(color: string): void;
 	isDestroyed(): boolean;
@@ -358,6 +358,24 @@ export default class FloatingNotesPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
+	/**
+	 * macOS turns the blur solid when a window loses focus unless the window
+	 * was created to keep it, and Obsidian has no option for that. Add it to
+	 * the window features while Obsidian opens the popout.
+	 */
+	private openPopoutLeaf(): WorkspaceLeaf {
+		const open = () => this.app.workspace.getLeaf("window");
+		if (process.platform !== "darwin" || !this.settings.frostedGlass) return open();
+		const original = window.open;
+		window.open = (url, target, features) =>
+			original.call(window, url, target, [features, "visualEffectState=active"].filter(Boolean).join(","));
+		try {
+			return open();
+		} finally {
+			window.open = original;
+		}
+	}
+
 	/** The window's own background color while frosted glass is on. */
 	private glassBackground: string | undefined;
 
@@ -377,7 +395,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		if (this.glassBackground !== undefined) return;
 		try {
 			this.glassBackground = bw.getBackgroundColor();
-			bw.setVibrancy("sidebar");
+			bw.setVibrancy("fullscreen-ui");
 			bw.setBackgroundColor("#00000000");
 			root.classList.add(GLASS_CLASS);
 			this.applyOpacity();
@@ -398,7 +416,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		root.classList.remove(GLASS_CLASS);
 		root.style.removeProperty(GLASS_TINT_PROPERTY);
 		try {
-			// Obsidian's own "Translucent window" setting uses the same material
+			// Obsidian's own "Translucent window" setting uses the sidebar material
 			// on a clear background, which getBackgroundColor reports as black.
 			const translucent = body.classList.contains("is-translucent");
 			bw.setVibrancy?.(translucent ? "sidebar" : null);
@@ -1093,7 +1111,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		}, 5000);
 
 		this.previousApp = await frontmostAppBundleId();
-		const leaf = this.app.workspace.getLeaf("window");
+		const leaf = this.openPopoutLeaf();
 		this.contentLeaf = leaf;
 
 		await this.applyCapture(leaf);
@@ -1317,7 +1335,7 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 		if (process.platform === "darwin") {
 			new Setting(containerEl)
 				.setName("Frosted glass")
-				.setDesc("Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on.")
+				.setDesc("Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on. Close and reopen the popout after turning this on.")
 				.addToggle((toggle) =>
 					toggle
 						.setValue(this.plugin.settings.frostedGlass)

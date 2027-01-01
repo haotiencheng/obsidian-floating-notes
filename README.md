@@ -298,7 +298,7 @@ Changed the port in settings? Export it for the script: `FLOATING_NOTES_PORT=512
 | New note folder | Folder for new notes (when mode is "New note every time") | `Inbox` |
 | Capture view | Which view to open (when mode is "Plugin view"), from any installed view | none |
 | Reapply capture on show | Reload the capture target every time the popout is shown, instead of keeping what was open last | Off |
-| Frosted glass | Blur what is behind the popout and keep text fully opaque (macOS). The blur can look different while another app has focus. Replaces window opacity while on. | Off |
+| Frosted glass | Blur what is behind the popout and keep text fully opaque (macOS). Replaces window opacity while on. Close and reopen the popout after turning it on, or the blur turns solid when another app has focus. | Off |
 | Frosted glass tint | How much theme color covers the blur. 100% is solid. | 75% |
 | Always on top | Float popout above other windows | On |
 | Hide tab bar | Hide the popout's tab bar (a 12px strip stays draggable) | Off |
