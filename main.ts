@@ -157,6 +157,13 @@ function activateApp(bundleId: string) {
 	execFile("open", ["-b", bundleId], () => {});
 }
 
+/** Key in the vault's local storage, as leaf ids differ per device. */
+const POPOUT_LEAVES_KEY = "floating-notes-popout-leaves";
+
+function leafId(leaf: WorkspaceLeaf | null): string | undefined {
+	return (leaf as { id?: string } | null)?.id;
+}
+
 interface PopoutWindow extends Window {
 	electronWindow?: ElectronBrowserWindow;
 }
@@ -244,16 +251,53 @@ export default class FloatingNotesPlugin extends Plugin {
 		});
 	}
 
+	/**
+	 * The popout to pick up after a restart or reload. Without any record, from
+	 * before popouts were tracked, take the first one there is.
+	 */
 	private findExistingPopout(): WorkspaceWindow | null {
-		let found: WorkspaceWindow | null = null;
+		const tracked = this.trackedLeafIds().length > 0;
+		return (tracked ? this.ownPopouts() : this.popoutWindows(() => true))[0] ?? null;
+	}
+
+	private popoutWindows(matches: (leaf: WorkspaceLeaf) => boolean): WorkspaceWindow[] {
+		const found = new Set<WorkspaceWindow>();
 		this.app.workspace.iterateAllLeaves((leaf) => {
-			if (found) return;
 			const container = leaf.getContainer();
-			if (container instanceof WorkspaceWindow) {
-				found = container;
-			}
+			if (container instanceof WorkspaceWindow && matches(leaf)) found.add(container);
 		});
-		return found;
+		return [...found];
+	}
+
+	/** Leaves this plugin opened in a popout. Their ids survive a restart. */
+	private trackedLeafIds(): string[] {
+		const ids: unknown = this.app.loadLocalStorage(POPOUT_LEAVES_KEY);
+		return Array.isArray(ids) ? ids : [];
+	}
+
+	private trackLeaf(leaf: WorkspaceLeaf | null) {
+		const id = leafId(leaf);
+		if (!id) return;
+		const open = new Set<string | undefined>();
+		this.app.workspace.iterateAllLeaves((l) => {
+			open.add(leafId(l));
+		});
+		const ids = this.trackedLeafIds().filter((known) => known !== id && open.has(known));
+		this.app.saveLocalStorage(POPOUT_LEAVES_KEY, [...ids, id]);
+	}
+
+	/** Popouts opened by this plugin, never ones the user opened. */
+	private ownPopouts(): WorkspaceWindow[] {
+		const ids = new Set(this.trackedLeafIds());
+		return this.popoutWindows((leaf) => ids.has(leafId(leaf) ?? ""));
+	}
+
+	/** There is one popout. Close any other this plugin opened and lost. */
+	private closeDuplicatePopouts() {
+		if (!this.captureWindow || !this.isPopoutAlive()) return;
+		for (const win of this.ownPopouts()) {
+			if (win !== this.captureWindow) win.win.close();
+		}
 	}
 
 	private adoptPopout(win: WorkspaceWindow, opts: { restoreBounds: boolean; focus: boolean }) {
@@ -292,6 +336,7 @@ export default class FloatingNotesPlugin extends Plugin {
 
 				bw.setOpacity(this.clampedOpacity());
 				bw.setIgnoreMouseEvents(false);
+				bw.setFocusable(true);
 
 				this.applyTabBarSetting();
 				this.applyBackgroundThrottling();
@@ -307,6 +352,8 @@ export default class FloatingNotesPlugin extends Plugin {
 
 				this.installEscapeToHide(win.win);
 				this.markContentViewAsNavigation();
+				this.trackLeaf(this.hostLeaf());
+				this.closeDuplicatePopouts();
 
 			} catch {
 				this.trySetupTimer = window.setTimeout(trySetup, 200);
@@ -1005,6 +1052,7 @@ export default class FloatingNotesPlugin extends Plugin {
 
 		if (this.captureWindow) {
 			if (!this.popoutBW) return;
+			this.closeDuplicatePopouts();
 			if (!this.popoutHidden) {
 				this.hidePopout();
 			} else {
@@ -1019,6 +1067,12 @@ export default class FloatingNotesPlugin extends Plugin {
 		}
 
 		if (this.pendingOpen) return;
+		const lost = this.ownPopouts()[0];
+		if (lost) {
+			// Still open but no longer followed. Pick it up, do not add another.
+			this.adoptPopout(lost, { restoreBounds: false, focus: true });
+			return;
+		}
 		this.pendingOpen = true;
 		// Safety net: if "window-open" never arrives, do not block future toggles.
 		this.pendingOpenTimer = window.setTimeout(() => {
@@ -1029,6 +1083,7 @@ export default class FloatingNotesPlugin extends Plugin {
 		this.previousApp = await frontmostAppBundleId();
 		const leaf = this.app.workspace.getLeaf("window");
 		this.contentLeaf = leaf;
+		this.trackLeaf(leaf);
 
 		await this.applyCapture(leaf);
 		this.markContentViewAsNavigation();
