@@ -1,6 +1,5 @@
 import {
 	App,
-	MarkdownView,
 	Notice,
 	Plugin,
 	PluginSettingTab,
@@ -11,11 +10,8 @@ import {
 	WorkspaceWindow,
 	normalizePath,
 } from "obsidian";
-import { pinScratchEffect } from "./scratch-focus";
 import * as http from "http";
 import { execFile } from "child_process";
-
-declare const SCRATCH_HELPER_HASH: string;
 
 type CaptureMode = "active" | "fixed" | "new" | "daily" | "view";
 
@@ -35,8 +31,8 @@ interface FloatingNotesSettings {
 	newNoteFolder: string;
 	captureView: string;
 	reapplyOnShow: boolean;
-	scratchGlass: boolean;
-	scratchTint: number;
+	frostedGlass: boolean;
+	glassTint: number;
 	alwaysOnTop: boolean;
 	visibleOnAllSpaces: boolean;
 	port: number;
@@ -59,8 +55,8 @@ const DEFAULT_SETTINGS: FloatingNotesSettings = {
 	newNoteFolder: "Inbox",
 	captureView: "",
 	reapplyOnShow: false,
-	scratchGlass: false,
-	scratchTint: 75,
+	frostedGlass: false,
+	glassTint: 75,
 	alwaysOnTop: true,
 	visibleOnAllSpaces: true,
 	port: 51234,
@@ -123,6 +119,10 @@ const DOCKS: Record<DockSide, { icon: string; label: string }> = {
 	left: { icon: "panel-left", label: "Toggle left panel" },
 	right: { icon: "panel-right", label: "Toggle right panel" },
 };
+
+/** Set on the popout's root element while frosted glass is on. */
+const GLASS_CLASS = "floating-notes-glass";
+const GLASS_TINT_PROPERTY = "--floating-notes-glass-tint";
 
 interface ElectronBrowserWindow {
 	setVibrancy?(material: "sidebar" | null): void;
@@ -202,9 +202,6 @@ export default class FloatingNotesPlugin extends Plugin {
 			},
 		});
 
-		this.registerEvent(this.app.workspace.on("file-open", () => this.updateGlass()));
-		this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.updateGlass()));
-		this.registerEvent(this.app.vault.on("rename", () => this.updateGlass()));
 		this.registerObsidianProtocolHandler("floating-notes", () => {
 			void this.toggleCapture();
 		});
@@ -236,7 +233,6 @@ export default class FloatingNotesPlugin extends Plugin {
 
 		this.registerEvent(
 			this.app.workspace.on("layout-change", () => {
-				this.updateGlass();
 				if (this.captureWindow) this.renderDockToggles();
 			})
 		);
@@ -362,43 +358,32 @@ export default class FloatingNotesPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
+	/** The window's own background color while frosted glass is on. */
 	private glassBackground: string | undefined;
 
+	/** Blur what is behind the popout (macOS only), to match the setting. */
 	updateGlass() {
 		const bw = this.popoutBW;
 		const win = this.captureWindow?.win;
-		if (process.platform !== "darwin" || !bw || !win) return;
-		if (this.settings.scratchGlass !== true || this.settings.mode !== "fixed" || !this.settings.fixedNotePath) {
-			this.clearGlass();
-			return;
-		}
-		if (!this.isPopoutAlive()) return;
-		const leaves = this.popoutLeaves();
-		const view = leaves.length === 1 ? leaves[0].view : null;
-		if (!(view instanceof MarkdownView) ||
-			view.file?.path !== normalizePath(this.settings.fixedNotePath) ||
-			view.containerEl.ownerDocument !== win.document ||
-			!bw.setVibrancy || !bw.getBackgroundColor || !bw.setBackgroundColor) {
+		if (process.platform !== "darwin" || !bw || !win || !this.isPopoutAlive()) return;
+		if (!this.settings.frostedGlass || !bw.setVibrancy || !bw.getBackgroundColor || !bw.setBackgroundColor) {
 			this.clearGlass();
 			return;
 		}
 		const root = win.document.documentElement;
-		const value = this.settings.scratchTint;
-		const tint = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 75;
-		if (root.style.getPropertyValue("--scratch-tint") !== tint + "%") {
-			root.style.setProperty("--scratch-tint", tint + "%");
-		}
+		const value = this.settings.glassTint;
+		const tint = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : DEFAULT_SETTINGS.glassTint;
+		root.style.setProperty(GLASS_TINT_PROPERTY, `${tint}%`);
 		if (this.glassBackground !== undefined) return;
 		try {
 			this.glassBackground = bw.getBackgroundColor();
 			bw.setVibrancy("sidebar");
-			if (SCRATCH_HELPER_HASH) pinScratchEffect(this, win, bw, SCRATCH_HELPER_HASH);
 			bw.setBackgroundColor("#00000000");
-			root.classList.add("floating-scratch-glass");
+			root.classList.add(GLASS_CLASS);
 			this.applyOpacity();
 		} catch (error) {
 			this.clearGlass();
-			console.warn("Scratchpad translucency unavailable", error);
+			console.warn("Floating Notes: frosted glass unavailable", error);
 		}
 	}
 
@@ -407,20 +392,20 @@ export default class FloatingNotesPlugin extends Plugin {
 		const color = this.glassBackground;
 		this.glassBackground = undefined;
 		const win = this.captureWindow?.win;
-		if (win && !win.closed) {
-			win.document.documentElement.classList.remove("floating-scratch-glass");
-			win.document.documentElement.style.removeProperty("--scratch-tint");
-		}
 		const bw = this.popoutBW;
-		if (bw && this.isPopoutAlive()) {
-			// A failed native call must not interrupt hide/show or plugin teardown.
-			for (const restore of [
-				() => bw.setVibrancy?.(null),
-				() => bw.setBackgroundColor?.(color),
-				() => this.applyOpacity(),
-			]) {
-				try { restore(); } catch (error) { console.warn("Could not restore popout appearance", error); }
-			}
+		if (!win || !bw || !this.isPopoutAlive()) return;
+		const { documentElement: root, body } = win.document;
+		root.classList.remove(GLASS_CLASS);
+		root.style.removeProperty(GLASS_TINT_PROPERTY);
+		try {
+			// Obsidian's own "Translucent window" setting uses the same material
+			// on a clear background, which getBackgroundColor reports as black.
+			const translucent = body.classList.contains("is-translucent");
+			bw.setVibrancy?.(translucent ? "sidebar" : null);
+			bw.setBackgroundColor?.(translucent ? "#00000000" : color);
+			this.applyOpacity();
+		} catch (error) {
+			console.warn("Floating Notes: could not restore the popout appearance", error);
 		}
 	}
 
@@ -916,7 +901,6 @@ export default class FloatingNotesPlugin extends Plugin {
 		if (!this.popoutBW || this.popoutBW.isDestroyed()) return;
 		void this.rememberPreviousApp();
 		this.clearFocusReleaseTimer();
-		this.updateGlass();
 		this.popoutBW.setFocusable(true);
 		this.popoutBW.setOpacity(this.clampedOpacity());
 		this.popoutBW.setIgnoreMouseEvents(false);
@@ -1113,7 +1097,6 @@ export default class FloatingNotesPlugin extends Plugin {
 		this.contentLeaf = leaf;
 
 		await this.applyCapture(leaf);
-		this.updateGlass();
 		this.markContentViewAsNavigation();
 
 		await this.applySidePanelSetting();
@@ -1189,7 +1172,6 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 					.setValue(this.plugin.settings.mode)
 					.onChange(async (value) => {
 						this.plugin.settings.mode = value as CaptureMode;
-						this.plugin.updateGlass();
 						await this.plugin.saveSettings();
 						this.display();
 					})
@@ -1205,7 +1187,6 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 						.setValue(this.plugin.settings.fixedNotePath)
 						.onChange(async (value) => {
 							this.plugin.settings.fixedNotePath = value;
-						this.plugin.updateGlass();
 							await this.plugin.saveSettings();
 						})
 				);
@@ -1333,30 +1314,39 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 					})
 			);
 
-		if (process.platform === "darwin" && this.plugin.settings.mode === "fixed") {
+		if (process.platform === "darwin") {
 			new Setting(containerEl)
-				.setName("Scratchpad translucency")
-				.setDesc("Use frosted glass only when the configured fixed note is the only tab in the floating window. Text stays opaque.")
-				.addToggle(toggle => toggle.setValue(this.plugin.settings.scratchGlass)
-					.onChange(async value => {
-						this.plugin.settings.scratchGlass = value;
-						this.plugin.updateGlass();
-						await this.plugin.saveSettings();
-					}));
+				.setName("Frosted glass")
+				.setDesc("Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on.")
+				.addToggle((toggle) =>
+					toggle
+						.setValue(this.plugin.settings.frostedGlass)
+						.onChange(async (value) => {
+							this.plugin.settings.frostedGlass = value;
+							this.plugin.updateGlass();
+							await this.plugin.saveSettings();
+						})
+				);
+
 			new Setting(containerEl)
-				.setName("Scratchpad background opacity")
-				.setDesc("Adjust the theme tint over the macOS blur. 100% is solid.")
-				.addSlider(slider => slider.setLimits(0, 100, 5).setDynamicTooltip()
-					.setValue(this.plugin.settings.scratchTint).onChange(async value => {
-						this.plugin.settings.scratchTint = value;
-						this.plugin.updateGlass();
-						await this.plugin.saveSettings();
-					}));
+				.setName("Frosted glass tint")
+				.setDesc("How much theme color covers the blur. 100% is solid.")
+				.addSlider((slider) =>
+					slider
+						.setLimits(0, 100, 5)
+						.setValue(this.plugin.settings.glassTint)
+						.setDynamicTooltip()
+						.onChange(async (value) => {
+							this.plugin.settings.glassTint = value;
+							this.plugin.updateGlass();
+							await this.plugin.saveSettings();
+						})
+				);
 		}
 
 		new Setting(containerEl)
 			.setName("Window opacity")
-			.setDesc("Sets opacity for the entire window when scratchpad translucency is inactive.")
+			.setDesc("Transparency of the floating window (0.2–1.0)")
 			.addSlider((slider) =>
 				slider
 					.setLimits(0.2, 1, 0.05)

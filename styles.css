@@ -86,20 +86,39 @@ body.floating-notes-no-tabs.is-hidden-frameless:not(.is-fullscreen) .view-header
 	padding-right: calc(var(--size-4-2) + var(--frame-right-space, 0px));
 }
 
-/* The root class exists only in the single-note Scratchpad popout. */
-html.floating-scratch-glass,
-html.floating-scratch-glass body :is(
+/* --- Frosted glass (macOS) ---------------------------------------------- */
+
+/* The body carries the only tint. Everything above it lets the blur through. */
+html.floating-notes-glass {
+	background: transparent !important;
+}
+
+html.floating-notes-glass body {
+	background: color-mix(in srgb, var(--background-primary) var(--floating-notes-glass-tint), transparent) !important;
+}
+
+/*
+ * Clearing the theme colors covers views from other plugins too. Menus and
+ * dialogs sit outside .workspace, so they stay solid.
+ */
+html.floating-notes-glass .workspace {
+	--background-primary: transparent;
+	--background-primary-alt: var(--background-modifier-hover);
+	--background-secondary: transparent;
+	--background-secondary-alt: transparent;
+}
+
+/* Containers whose color was resolved on the body, or set by the theme. */
+html.floating-notes-glass :is(
 	.app-container, .horizontal-main-container, .workspace, .workspace-split,
-	.workspace-tabs, .workspace-tab-container, .workspace-leaf, .workspace-leaf-content,
-	.workspace-tab-header-container, .view-header, .view-header-title-container,
+	.workspace-tabs, .workspace-tab-container, .workspace-tab-header-container,
+	.workspace-leaf, .workspace-leaf-content, .view-header, .view-header-title-container,
 	.view-content, .markdown-source-view, .markdown-reading-view, .markdown-preview-view,
 	.cm-editor, .cm-scroller, .cm-gutters
 ) {
 	background: transparent !important;
 }
-html.floating-scratch-glass body {
-	background: color-mix(in srgb, var(--background-primary) var(--scratch-tint), transparent) !important;
-}
-html.floating-scratch-glass .view-header-title-container::after {
+
+html.floating-notes-glass .view-header-title-container::after {
 	background: transparent !important;
 }
