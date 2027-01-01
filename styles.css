@@ -56,6 +56,25 @@ body.floating-notes-no-tabs .view-header .view-header-title-container {
 	app-region: no-drag;
 }
 
+/*
+ * With Obsidian's tab title bar off as well there is no header left to drag.
+ * Keep the top tab bar as a blank strip. Side panels already have their own.
+ */
+body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
+	.workspace-tabs.mod-top > .workspace-tab-header-container {
+	display: flex;
+	flex: 0 0 32px;
+	background: transparent;
+	border: none;
+	-webkit-app-region: drag;
+	app-region: drag;
+}
+
+body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
+	.workspace-tabs.mod-top > .workspace-tab-header-container > * {
+	display: none !important;
+}
+
 /* --- Side panel toggles ------------------------------------------------- */
 
 /* Sits inline in the tab bar, or in the view header when tabs are hidden. */

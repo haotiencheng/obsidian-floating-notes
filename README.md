@@ -299,7 +299,7 @@ Changed the port in settings? Export it for the script: `FLOATING_NOTES_PORT=512
 | Capture view | Which view to open (when mode is "Plugin view"), from any installed view | none |
 | Reapply capture on show | Reload the capture target every time the popout is shown, instead of keeping what was open last | Off |
 | Always on top | Float popout above other windows | On |
-| Hide tab bar | Hide the popout's tab bar (a 12px strip stays draggable) | Off |
+| Hide tab bar | Hide the popout's tab bar (the file header, or a blank strip when that is hidden too, still drags the window) | Off |
 | Show side panels | Collapsible panels on either side of the note in the popout | Off |
 | Left / right panel view | Which view runs in each panel, from any installed view | File explorer / Backlink |
 | Keep the main window awake | Stop Electron throttling the minimized main window, so plugin content still renders in the popout | Off |
