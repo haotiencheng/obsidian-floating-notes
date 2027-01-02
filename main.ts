@@ -8,6 +8,7 @@ import {
 	setIcon,
 	WorkspaceWindow,
 	normalizePath,
+	requireApiVersion,
 } from "obsidian";
 import * as http from "http";
 import { execFile } from "child_process";
@@ -727,21 +728,18 @@ export default class FloatingNotesPlugin extends Plugin {
 				?.querySelector(".workspace-tab-header-container");
 			if (!bar) continue;
 
-			// Plain DOM here: the element belongs to the popout document.
-			const btn = doc.createElement("button");
-			btn.className = `${TOGGLE_CLASS} clickable-icon mod-${side}`;
-			btn.setAttribute("aria-label", DOCKS[side].label);
+			const btn = bar.createEl("button", {
+				cls: `${TOGGLE_CLASS} clickable-icon mod-${side}`,
+				attr: { "aria-label": DOCKS[side].label },
+				prepend: side === "left",
+			});
 			btn.classList.toggle("is-collapsed", !this.isOpen(side));
 			setIcon(btn, DOCKS[side].icon);
 			this.registerDomEvent(btn, "click", () => {
 				void this.toggleDock(side);
 			});
 
-			if (side === "left") {
-				bar.classList.add(FIRST_BAR_CLASS);
-				bar.prepend(btn);
-			}
-			else bar.appendChild(btn);
+			if (side === "left") bar.classList.add(FIRST_BAR_CLASS);
 		}
 	}
 
@@ -1211,6 +1209,14 @@ export default class FloatingNotesPlugin extends Plugin {
 	}
 }
 
+/** One setting. Shared by the declarative API and the older display(). */
+interface SettingRow {
+	name: string;
+	desc: string | DocumentFragment;
+	visible?: boolean | (() => boolean);
+	render: (setting: Setting) => void;
+}
+
 class FloatingNotesSettingTab extends PluginSettingTab {
 	plugin: FloatingNotesPlugin;
 
@@ -1232,22 +1238,25 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 		return options;
 	}
 
-	private addPanelViewSetting(containerEl: HTMLElement, side: DockSide) {
-		const name = side === "left" ? "Left panel view" : "Right panel view";
-		new Setting(containerEl)
-			.setName(name)
-			.setDesc(`Which view runs in the ${side} panel. Any installed view works, including other plugins'.`)
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOptions(this.panelViewOptions())
-					.setValue(this.plugin.panelView(side))
-					.onChange(async (value) => {
-						if (side === "left") this.plugin.settings.leftPanelView = value;
-						else this.plugin.settings.rightPanelView = value;
-						await this.plugin.saveSettings();
-						await this.plugin.applySidePanelSetting();
-					})
-			);
+	private panelViewRow(side: DockSide): SettingRow {
+		return {
+			name: side === "left" ? "Left panel view" : "Right panel view",
+			desc: `Which view runs in the ${side} panel. Any installed view works, including other plugins'.`,
+			visible: () => this.plugin.settings.showSidePanel,
+			render: (setting) => {
+				setting.addDropdown((dropdown) =>
+					dropdown
+						.addOptions(this.panelViewOptions())
+						.setValue(this.plugin.panelView(side))
+						.onChange(async (value) => {
+							if (side === "left") this.plugin.settings.leftPanelView = value;
+							else this.plugin.settings.rightPanelView = value;
+							await this.plugin.saveSettings();
+							await this.plugin.applySidePanelSetting();
+						})
+				);
+			},
+		};
 	}
 
 	private throttlingDesc(): DocumentFragment {
@@ -1263,230 +1272,266 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 		return frag;
 	}
 
+	private rows(): SettingRow[] {
+		const glass = process.platform === "darwin" && this.plugin.settings.frostedGlass;
+		const captureViews = this.panelViewOptions();
+		const captureView = this.plugin.settings.captureView;
+		if (captureView && !(captureView in captureViews)) {
+			captureViews[captureView] = `${captureView} (not available)`;
+		}
+
+		return [
+			{
+				name: "Capture mode",
+				desc: "What to show when opening the capture window",
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOption("active", "Current active note")
+							.addOption("fixed", "Fixed note")
+							.addOption("new", "Create new note every time")
+							.addOption("daily", "Today's daily note")
+							.addOption("view", "Plugin view")
+							.setValue(this.plugin.settings.mode)
+							.onChange(async (value) => {
+								this.plugin.settings.mode = value as CaptureMode;
+								await this.plugin.saveSettings();
+								this.redraw();
+							})
+					);
+				},
+			},
+			{
+				name: "Fixed note path",
+				desc: "Path to the note to always open (e.g. Inbox.md)",
+				visible: () => this.plugin.settings.mode === "fixed",
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder("Inbox.md")
+							.setValue(this.plugin.settings.fixedNotePath)
+							.onChange(async (value) => {
+								this.plugin.settings.fixedNotePath = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Capture view",
+				desc: "View to open in the popout, e.g. a plugin such as Journal View or Calendar",
+				visible: () => this.plugin.settings.mode === "view",
+				render: (setting) => {
+					setting.addDropdown((dropdown) =>
+						dropdown
+							.addOption("", "Select a view")
+							.addOptions(captureViews)
+							.setValue(this.plugin.settings.captureView)
+							.onChange(async (value) => {
+								this.plugin.settings.captureView = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "New note folder",
+				desc: "Folder where new capture notes are created",
+				visible: () => this.plugin.settings.mode === "new",
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder("Inbox")
+							.setValue(this.plugin.settings.newNoteFolder)
+							.onChange(async (value) => {
+								this.plugin.settings.newNoteFolder = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Reapply capture on show",
+				desc: "Each time the popout is shown, reload the capture target (note or view) instead of keeping whatever was open last.",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.reapplyOnShow)
+							.onChange(async (value) => {
+								this.plugin.settings.reapplyOnShow = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Always on top",
+				desc: "Keep the popout above all other apps",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.alwaysOnTop)
+							.onChange(async (value) => {
+								this.plugin.settings.alwaysOnTop = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Show on all spaces",
+				desc: "Keep the popout visible after switching macOS spaces, including over full-screen apps. Has no effect on Windows.",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.visibleOnAllSpaces)
+							.onChange(async (value) => {
+								this.plugin.settings.visibleOnAllSpaces = value;
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Hide tab bar",
+				desc: "Hide the tab bar in the popout. A thin strip at the top stays draggable so the window can still be moved.",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.hideTabBar)
+							.onChange(async (value) => {
+								this.plugin.settings.hideTabBar = value;
+								await this.plugin.saveSettings();
+								this.plugin.applyTabBarSetting();
+								await this.plugin.applySidePanelSetting();
+							})
+					);
+				},
+			},
+			{
+				name: "Show side panels",
+				desc: "Add file explorer (left) and backlinks (right) panels to the popout, with toggle buttons in its top corners.",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.showSidePanel)
+							.onChange(async (value) => {
+								this.plugin.settings.showSidePanel = value;
+								await this.plugin.saveSettings();
+								await this.plugin.applySidePanelSetting();
+								this.redraw();
+							})
+					);
+				},
+			},
+			this.panelViewRow("left"),
+			this.panelViewRow("right"),
+			{
+				name: "Keep the main window awake",
+				desc: this.throttlingDesc(),
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.disableBackgroundThrottling)
+							.onChange(async (value) => {
+								this.plugin.settings.disableBackgroundThrottling = value;
+								await this.plugin.saveSettings();
+								this.plugin.applyBackgroundThrottling();
+							})
+					);
+				},
+			},
+			{
+				name: "Frosted glass",
+				desc: "Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on.",
+				visible: process.platform === "darwin",
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.frostedGlass)
+							.onChange(async (value) => {
+								this.plugin.settings.frostedGlass = value;
+								this.plugin.updateGlass();
+								await this.plugin.saveSettings();
+								this.redraw();
+							})
+					);
+				},
+			},
+			{
+				name: "Frosted glass tint",
+				desc: "How much theme color covers the blur. 100% is solid.",
+				visible: process.platform === "darwin",
+				render: (setting) => {
+					setting.addSlider((slider) =>
+						slider
+							.setLimits(0, 100, 5)
+							.setValue(this.plugin.settings.glassTint)
+							.setDynamicTooltip()
+							.onChange(async (value) => {
+								this.plugin.settings.glassTint = value;
+								this.plugin.updateGlass();
+								await this.plugin.saveSettings();
+							})
+					);
+				},
+			},
+			{
+				name: "Window opacity",
+				desc: glass ? "Not used while frosted glass is on. Adjust the tint instead." : "Transparency of the floating window (0.2–1.0)",
+				render: (setting) => {
+					setting.addSlider((slider) =>
+						slider
+							.setLimits(0.2, 1, 0.05)
+							.setDisabled(glass)
+							.setValue(this.plugin.settings.opacity)
+							.setDynamicTooltip()
+							.onChange(async (value) => {
+								this.plugin.settings.opacity = value;
+								await this.plugin.saveSettings();
+								this.plugin.applyOpacity();
+							})
+					);
+				},
+			},
+			{
+				name: "Server port",
+				desc: "Local port for external triggers (e.g. Raycast). Restart plugin after changing.",
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setValue(String(this.plugin.settings.port))
+							.onChange(async (value) => {
+								const port = parseInt(value);
+								if (!isNaN(port) && port > 1024 && port < 65535) {
+									this.plugin.settings.port = port;
+									await this.plugin.saveSettings();
+								}
+							})
+					);
+				},
+			},
+		];
+	}
+
+	/** Obsidian 1.13 and later render and search the settings from this. */
+	getSettingDefinitions(): SettingRow[] {
+		return this.rows();
+	}
+
+	/** Older versions call this instead. */
 	display() {
 		const { containerEl } = this;
 		containerEl.empty();
-
-		new Setting(containerEl)
-			.setName("Capture mode")
-			.setDesc("What to show when opening the capture window")
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption("active", "Current active note")
-					.addOption("fixed", "Fixed note")
-					.addOption("new", "Create new note every time")
-					.addOption("daily", "Today's daily note")
-					.addOption("view", "Plugin view")
-					.setValue(this.plugin.settings.mode)
-					.onChange(async (value) => {
-						this.plugin.settings.mode = value as CaptureMode;
-						await this.plugin.saveSettings();
-						this.display();
-					})
-			);
-
-		if (this.plugin.settings.mode === "fixed") {
-			new Setting(containerEl)
-				.setName("Fixed note path")
-				.setDesc("Path to the note to always open (e.g. Inbox.md)")
-				.addText((text) =>
-					text
-						.setPlaceholder("Inbox.md")
-						.setValue(this.plugin.settings.fixedNotePath)
-						.onChange(async (value) => {
-							this.plugin.settings.fixedNotePath = value;
-							await this.plugin.saveSettings();
-						})
-				);
+		for (const row of this.rows()) {
+			const visible = typeof row.visible === "function" ? row.visible() : row.visible ?? true;
+			if (visible) row.render(new Setting(containerEl).setName(row.name).setDesc(row.desc));
 		}
+	}
 
-		if (this.plugin.settings.mode === "view") {
-			const options = this.panelViewOptions();
-			const current = this.plugin.settings.captureView;
-			if (current && !(current in options)) {
-				options[current] = `${current} (not available)`;
-			}
-			new Setting(containerEl)
-				.setName("Capture view")
-				.setDesc("View to open in the popout, e.g. a plugin such as Journal View or Calendar")
-				.addDropdown((dropdown) =>
-					dropdown
-						.addOption("", "Select a view")
-						.addOptions(options)
-						.setValue(current)
-						.onChange(async (value) => {
-							this.plugin.settings.captureView = value;
-							await this.plugin.saveSettings();
-						})
-				);
-		}
-
-		if (this.plugin.settings.mode === "new") {
-			new Setting(containerEl)
-				.setName("New note folder")
-				.setDesc("Folder where new capture notes are created")
-				.addText((text) =>
-					text
-						.setPlaceholder("Inbox")
-						.setValue(this.plugin.settings.newNoteFolder)
-						.onChange(async (value) => {
-							this.plugin.settings.newNoteFolder = value;
-							await this.plugin.saveSettings();
-						})
-				);
-		}
-
-		new Setting(containerEl)
-			.setName("Reapply capture on show")
-			.setDesc(
-				"Each time the popout is shown, reload the capture target (note or view) instead of keeping whatever was open last."
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.reapplyOnShow)
-					.onChange(async (value) => {
-						this.plugin.settings.reapplyOnShow = value;
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Always on top")
-			.setDesc("Keep the popout above all other apps")
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.alwaysOnTop)
-					.onChange(async (value) => {
-						this.plugin.settings.alwaysOnTop = value;
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Show on all spaces")
-			.setDesc(
-				"Keep the popout visible after switching macOS spaces, including over full-screen apps. Has no effect on Windows."
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.visibleOnAllSpaces)
-					.onChange(async (value) => {
-						this.plugin.settings.visibleOnAllSpaces = value;
-						await this.plugin.saveSettings();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Hide tab bar")
-			.setDesc("Hide the tab bar in the popout. A thin strip at the top stays draggable so the window can still be moved.")
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.hideTabBar)
-					.onChange(async (value) => {
-						this.plugin.settings.hideTabBar = value;
-						await this.plugin.saveSettings();
-						this.plugin.applyTabBarSetting();
-						await this.plugin.applySidePanelSetting();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Show side panels")
-			.setDesc("Add file explorer (left) and backlinks (right) panels to the popout, with toggle buttons in its top corners.")
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.showSidePanel)
-					.onChange(async (value) => {
-						this.plugin.settings.showSidePanel = value;
-						await this.plugin.saveSettings();
-						await this.plugin.applySidePanelSetting();
-						this.display();
-					})
-			);
-
-		if (this.plugin.settings.showSidePanel) {
-			this.addPanelViewSetting(containerEl, "left");
-			this.addPanelViewSetting(containerEl, "right");
-		}
-
-		new Setting(containerEl)
-			.setName("Keep the main window awake")
-			.setDesc(this.throttlingDesc())
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.disableBackgroundThrottling)
-					.onChange(async (value) => {
-						this.plugin.settings.disableBackgroundThrottling = value;
-						await this.plugin.saveSettings();
-						this.plugin.applyBackgroundThrottling();
-					})
-			);
-
-		const glass = process.platform === "darwin" && this.plugin.settings.frostedGlass;
-		if (process.platform === "darwin") {
-			new Setting(containerEl)
-				.setName("Frosted glass")
-				.setDesc("Blur what is behind the popout. Text stays fully opaque. Replaces window opacity while on.")
-				.addToggle((toggle) =>
-					toggle
-						.setValue(this.plugin.settings.frostedGlass)
-						.onChange(async (value) => {
-							this.plugin.settings.frostedGlass = value;
-							this.plugin.updateGlass();
-							await this.plugin.saveSettings();
-							this.display();
-						})
-				);
-
-			new Setting(containerEl)
-				.setName("Frosted glass tint")
-				.setDesc("How much theme color covers the blur. 100% is solid.")
-				.addSlider((slider) =>
-					slider
-						.setLimits(0, 100, 5)
-						.setValue(this.plugin.settings.glassTint)
-						.setDynamicTooltip()
-						.onChange(async (value) => {
-							this.plugin.settings.glassTint = value;
-							this.plugin.updateGlass();
-							await this.plugin.saveSettings();
-						})
-				);
-		}
-
-		new Setting(containerEl)
-			.setName("Window opacity")
-			.setDesc(
-				glass
-					? "Not used while frosted glass is on. Adjust the tint instead."
-					: "Transparency of the floating window (0.2–1.0)"
-			)
-			.addSlider((slider) =>
-				slider
-					.setLimits(0.2, 1, 0.05)
-					.setDisabled(glass)
-					.setValue(this.plugin.settings.opacity)
-					.setDynamicTooltip()
-					.onChange(async (value) => {
-						this.plugin.settings.opacity = value;
-						await this.plugin.saveSettings();
-						this.plugin.applyOpacity();
-					})
-			);
-
-		new Setting(containerEl)
-			.setName("Server port")
-			.setDesc("Local port for external triggers (e.g. Raycast). Restart plugin after changing.")
-			.addText((text) =>
-				text
-					.setValue(String(this.plugin.settings.port))
-					.onChange(async (value) => {
-						const port = parseInt(value);
-						if (!isNaN(port) && port > 1024 && port < 65535) {
-							this.plugin.settings.port = port;
-							await this.plugin.saveSettings();
-						}
-					})
-			);
+	/** Draw the settings again after a change that adds, removes or alters some. */
+	private redraw() {
+		if (requireApiVersion("1.13.0")) this.update();
+		else this.display();
 	}
 }
