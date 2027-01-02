@@ -5,7 +5,6 @@ import {
 	PluginSettingTab,
 	Setting,
 	WorkspaceLeaf,
-	View,
 	setIcon,
 	WorkspaceWindow,
 	normalizePath,
@@ -285,7 +284,7 @@ export default class FloatingNotesPlugin extends Plugin {
 	/** Leaves this plugin opened in a popout. Their ids survive a restart. */
 	private trackedLeafIds(): string[] {
 		const ids: unknown = this.app.loadLocalStorage(POPOUT_LEAVES_KEY);
-		return Array.isArray(ids) ? ids : [];
+		return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 	}
 
 	private trackLeaf(leaf: WorkspaceLeaf | null) {
@@ -875,7 +874,7 @@ export default class FloatingNotesPlugin extends Plugin {
 	 * so the popout's content view is marked as such.
 	 */
 	private markContentViewAsNavigation() {
-		const view = this.hostLeaf()?.view as (View & { navigation: boolean }) | undefined;
+		const view = this.hostLeaf()?.view;
 		if (view && !view.navigation) view.navigation = true;
 	}
 
@@ -902,7 +901,7 @@ export default class FloatingNotesPlugin extends Plugin {
 	/** Popout-side fallback for Escape, in case the event is not re-dispatched. */
 	private installEscapeToHide(win: Window) {
 		const doc = win.document;
-		const g = win as Window & typeof globalThis;
+		const g = win as Window & { MutationObserver: typeof MutationObserver };
 		this.overlayObserver?.disconnect();
 		const observer = new g.MutationObserver(() => {});
 		observer.observe(doc.body, { childList: true });
@@ -1257,7 +1256,7 @@ class FloatingNotesSettingTab extends PluginSettingTab {
 			"Stop the main window being throttled while it is minimized, so plugin content (Tasks, Dataview) still renders in the popout."
 		);
 		frag.createEl("br");
-		frag.createEl("span", {
+		frag.createSpan({
 			cls: "mod-warning",
 			text: "Warning: this keeps the main window ticking in the background, so idle CPU and battery use go up slightly.",
 		});

@@ -2,7 +2,7 @@
 	"id": "floating-notes",
 	"name": "Floating Notes",
 	"version": "1.9.0",
-	"minAppVersion": "1.5.7",
+	"minAppVersion": "1.8.7",
 	"description": "Floating popout window for instant note capture, inspired by Raycast Notes.",
 	"author": "haotiencheng",
 	"authorUrl": "https://github.com/haotiencheng",
