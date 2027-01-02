@@ -27,7 +27,7 @@ body.floating-notes-no-tabs.floating-notes-docks .workspace-tab-header-container
 body.floating-notes-no-tabs.floating-notes-docks .workspace-tab-header-new-tab,
 body.floating-notes-no-tabs.floating-notes-docks .workspace-tab-header-tab-list,
 body.floating-notes-no-tabs.floating-notes-docks .workspace-tab-header-spacer {
-	display: none !important;
+	display: none;
 }
 
 /* The leftmost strip runs under the macOS traffic lights. */
@@ -72,7 +72,7 @@ body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
 
 body.floating-notes-no-tabs:not(.floating-notes-docks):not(.show-view-header)
 	.workspace-tabs.mod-top > .workspace-tab-header-container > * {
-	display: none !important;
+	display: none;
 }
 
 /* --- Side panel toggles ------------------------------------------------- */
@@ -107,20 +107,25 @@ body.floating-notes-no-tabs.is-hidden-frameless:not(.is-fullscreen) .view-header
 
 /* --- Frosted glass (macOS) ---------------------------------------------- */
 
+/*
+ * :not(#_) matches everything. It lends the weight of an id, so these rules win
+ * over theme backgrounds without !important.
+ */
+
 /* The body carries the only tint. Everything above it lets the blur through. */
-html.floating-notes-glass {
-	background: transparent !important;
+html.floating-notes-glass:not(#_) {
+	background: transparent;
 }
 
-html.floating-notes-glass body {
-	background: color-mix(in srgb, var(--background-primary) var(--floating-notes-glass-tint), transparent) !important;
+html.floating-notes-glass:not(#_) body {
+	background: color-mix(in srgb, var(--background-primary) var(--floating-notes-glass-tint), transparent);
 }
 
 /*
  * Clearing the theme colors covers views from other plugins too. Menus and
  * dialogs sit outside .workspace, so they stay solid.
  */
-html.floating-notes-glass .workspace {
+html.floating-notes-glass:not(#_) .workspace {
 	--background-primary: transparent;
 	--background-primary-alt: var(--background-modifier-hover);
 	--background-secondary: transparent;
@@ -132,16 +137,16 @@ html.floating-notes-glass .workspace {
 }
 
 /* Containers whose color was resolved on the body, or set by the theme. */
-html.floating-notes-glass :is(
+html.floating-notes-glass:not(#_) :is(
 	.app-container, .horizontal-main-container, .workspace, .workspace-split,
 	.workspace-tabs, .workspace-tab-container, .workspace-tab-header-container,
 	.workspace-leaf, .workspace-leaf-content, .view-header, .view-header-title-container,
 	.view-content, .markdown-source-view, .markdown-reading-view, .markdown-preview-view,
 	.cm-editor, .cm-scroller, .cm-gutters
 ) {
-	background: transparent !important;
+	background: transparent;
 }
 
-html.floating-notes-glass .view-header-title-container::after {
-	background: transparent !important;
+html.floating-notes-glass:not(#_) .view-header-title-container::after {
+	background: transparent;
 }
